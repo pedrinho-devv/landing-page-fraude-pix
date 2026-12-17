@@ -5,7 +5,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { leadFormSchema, type LeadFormData, companyRoleOptions, lossRangeOptions, bankContactedOptions } from "@/lib/lead-schema";
 import { sendToWeb3Forms, Web3FormsDeliveryError, CONFIRMATION_KEY } from "@/lib/web3forms";
-import { getDirectWhatsAppUrl } from "@/lib/whatsapp";
+import { getDirectWhatsAppUrl, getWhatsAppUrl } from "@/lib/whatsapp";
 import { trackEvent } from "@/lib/analytics";
 import { landingContent } from "@/content/landing";
 
@@ -18,7 +18,7 @@ export function LeadForm() {
   const [canOpenConfirmation, setCanOpenConfirmation] = useState(false);
   const started = useRef(false);
   const busy = useRef(false);
-  const { register, handleSubmit, trigger, setFocus, formState: { errors, isSubmitting } } = useForm<LeadFormData>({
+  const { register, handleSubmit, trigger, getValues, setFocus, formState: { errors, isSubmitting } } = useForm<LeadFormData>({
     resolver: zodResolver(leadFormSchema), mode: "onBlur",
     defaultValues: { fullName: "", phone: "", companyName: "", email: "", website_trap: "" },
   });
@@ -28,6 +28,16 @@ export function LeadForm() {
       setStep(2);
       requestAnimationFrame(() => setFocus("companyName"));
     }
+  }
+
+  function openWhatsAppDraft() {
+    const result = leadFormSchema.safeParse(getValues());
+    if (!result.success) {
+      void trigger(undefined, { shouldFocus: true });
+      return;
+    }
+
+    window.location.assign(getWhatsAppUrl(result.data));
   }
 
   async function submit(data: LeadFormData) {
@@ -104,10 +114,7 @@ export function LeadForm() {
     <h2 className="text-2xl font-bold mb-2">{step === 1 ? "Conte com uma avaliação do seu caso." : "Agora, conte um pouco sobre a empresa."}</h2>
     <p className="text-sm text-[#000044]/75 mb-5">{step === 1 ? "Comece com seu nome e WhatsApp. Na próxima etapa, informe os detalhes da ocorrência." : "Estas informações ajudam a equipe a orientar os próximos passos."}</p>
     {error && <div className="mb-4 space-y-2 rounded-lg bg-red-50 p-3 text-sm text-red-800">
-      <p role="alert">{error} Seus dados continuam preenchidos. Você pode tentar novamente ou falar com a equipe pelo WhatsApp.</p>
-      <a href={getDirectWhatsAppUrl()} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-semibold underline">
-        Falar com a equipe pelo WhatsApp
-      </a>
+      <p role="alert">{error} Seus dados continuam preenchidos. Tente novamente ou abra o WhatsApp para revisar e enviar a solicitação.</p>
     </div>}
     <form noValidate className="space-y-4" onFocus={() => { if (!started.current) { started.current = true; trackEvent({name: "form_start"}); } }} onSubmit={event => { if (step === 1) { event.preventDefault(); void next(); } else { if (busy.current || isSubmitting) { event.preventDefault(); return; }
         // Reserve the tab inside the user gesture, before asynchronous validation/network.
@@ -122,7 +129,14 @@ export function LeadForm() {
       <fieldset hidden={step !== 2} className="space-y-4"><legend className="sr-only">Para avaliar seu caso</legend>{field("companyName")}{field("email", "email")}{select("companyRole", companyRoleOptions)}{select("lossRange", lossRangeOptions)}{select("bankContacted", bankContactedOptions)}</fieldset>
       <p className="text-xs leading-relaxed text-[#000044]/75">Usaremos seus dados para responder à solicitação. Leia a <a href="/privacidade" className="underline">Política de Privacidade</a>.</p>
       <button type="submit" disabled={isSubmitting} className="w-full min-h-13 rounded-lg bg-[#FABD04] px-4 py-3 font-bold cursor-pointer disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#000044]">{step === 1 ? "Continuar para os detalhes" : isSubmitting ? form.submittingButton : form.submitButton}</button>
-      {step === 2 && <button type="button" disabled={isSubmitting} onClick={() => { setStep(1); requestAnimationFrame(() => setFocus("fullName")); }} className="min-h-11 underline text-sm cursor-pointer">Voltar aos dados de contato</button>}
+      {step === 2 && <div className="flex flex-wrap gap-x-4">
+        <button type="button" disabled={isSubmitting} onClick={openWhatsAppDraft} className="min-h-11 underline text-sm font-semibold cursor-pointer disabled:opacity-60">
+          Abrir solicitação no WhatsApp
+        </button>
+        <button type="button" disabled={isSubmitting} onClick={() => { setStep(1); requestAnimationFrame(() => setFocus("fullName")); }} className="min-h-11 underline text-sm cursor-pointer">
+          Voltar aos dados de contato
+        </button>
+      </div>}
       <p className="text-xs text-[#000044]/70">{step === 1 ? "Atendimento a empresas com prejuízo a partir de R$ 10 mil." : form.whatsappRedirectNote}</p>
       <p className="text-xs text-[#000044]/60">A análise não implica garantia de ressarcimento ou contratação automática.</p>
     </form>

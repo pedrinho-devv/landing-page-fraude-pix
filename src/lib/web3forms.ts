@@ -1,7 +1,7 @@
 import type { LeadFormData } from "./lead-schema";
 
 // Web3Forms access keys are public form identifiers, not secret API tokens.
-export const WEB3FORMS_ACCESS_KEY = "b3221117-eb88-433a-8206-ebd10a7c1f4e";
+export const WEB3FORMS_ACCESS_KEY = "7a0d2aa9-30ac-47b1-9ffa-e4ab865b4413";
 export const WEB3FORMS_ENDPOINT = "https://api.web3forms.com/submit";
 export const CONFIRMATION_KEY = "web3forms-confirmed-lead";
 

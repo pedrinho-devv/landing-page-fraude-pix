@@ -11,6 +11,7 @@ export function web3FormsPayload(data: LeadFormData) {
     subject: "Nova solicitação de análise — Fraude via Pix",
     from_name: "Site Dr. Ronney Menezes",
     name: data.fullName,
+    phone: data.phone,
     ...(data.email ? { email: data.email } : {}),
     message: [
       `Nome: ${data.fullName}`,
@@ -20,18 +21,43 @@ export function web3FormsPayload(data: LeadFormData) {
       `Prejuízo aproximado: ${data.lossRange}`,
       `Comunicação ao banco: ${data.bankContacted}`,
     ].join("\n"),
-    botcheck: Boolean(data.website_trap),
   };
 }
+
+type DeliveryErrorCategory = "validation" | "network" | "server" | "rate_limit";
+
+export class Web3FormsDeliveryError extends Error {
+  constructor(
+    public readonly category: DeliveryErrorCategory,
+    public readonly status?: number,
+  ) {
+    super("Não foi possível confirmar o envio da solicitação.");
+  }
+}
+
 export async function sendToWeb3Forms(data: LeadFormData, fetcher: typeof fetch = fetch) {
-  const response = await fetcher(WEB3FORMS_ENDPOINT, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify(web3FormsPayload(data)),
-    signal: AbortSignal.timeout(15000),
-  });
-  const result = await response.json();
-  if (!response.ok || result.success !== true) {
-    throw new Error("Não foi possível enviar sua solicitação. Tente novamente em alguns instantes.");
+  if (data.website_trap) throw new Web3FormsDeliveryError("validation");
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const response = await fetcher(WEB3FORMS_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(web3FormsPayload(data)),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Web3FormsDeliveryError(response.status === 429 ? "rate_limit" : "server", response.status);
+    }
+    const result = await response.json().catch(() => null);
+    if (result?.success !== true) {
+      throw new Web3FormsDeliveryError("server", response.status);
+    }
+  } catch (cause) {
+    if (cause instanceof Web3FormsDeliveryError) throw cause;
+    throw new Web3FormsDeliveryError("network");
+  } finally {
+    clearTimeout(timeout);
   }
 }

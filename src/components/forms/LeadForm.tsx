@@ -4,7 +4,8 @@ import { useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { leadFormSchema, type LeadFormData, companyRoleOptions, lossRangeOptions, bankContactedOptions } from "@/lib/lead-schema";
-import { sendToWeb3Forms, CONFIRMATION_KEY } from "@/lib/web3forms";
+import { sendToWeb3Forms, Web3FormsDeliveryError, CONFIRMATION_KEY } from "@/lib/web3forms";
+import { getDirectWhatsAppUrl } from "@/lib/whatsapp";
 import { trackEvent } from "@/lib/analytics";
 import { landingContent } from "@/content/landing";
 
@@ -14,7 +15,7 @@ export function LeadForm() {
   const { form } = landingContent;
   const [step, setStep] = useState(1);
   const [error, setError] = useState("");
-  const key = useRef("");
+  const [canOpenConfirmation, setCanOpenConfirmation] = useState(false);
   const started = useRef(false);
   const busy = useRef(false);
   const { register, handleSubmit, trigger, setFocus, formState: { errors, isSubmitting } } = useForm<LeadFormData>({
@@ -34,35 +35,49 @@ export function LeadForm() {
     busy.current = true;
     setError("");
     trackEvent({ name: "form_submit_attempt" });
-    key.current ||= crypto.randomUUID();
     try {
-      // Verify storage before sending so the confirmation can be shown afterwards.
-      sessionStorage.setItem("lead-storage-check", "1");
-      sessionStorage.removeItem("lead-storage-check");
       await sendToWeb3Forms(data);
-      sessionStorage.setItem(CONFIRMATION_KEY, JSON.stringify({ leadId: key.current, expires: Date.now() + 3600000 }));
-      trackEvent({ name: "form_submit_success" });
-      const target = confirmationTab.current;
-      if (target && !target.closed) {
-        target.sessionStorage.setItem(CONFIRMATION_KEY, sessionStorage.getItem(CONFIRMATION_KEY)!);
-        target.opener = null;
-        target.location.replace("/obrigado");
-      }
-      setSubmitted(true);
-      requestAnimationFrame(() => document.getElementById("analise")?.scrollIntoView({ block: "start" }));
     } catch (cause) {
       confirmationTab.current?.close();
-      setError(cause instanceof Error ? cause.message : form.errorMessage);
-      trackEvent({ name: "form_submit_error", properties: { category: "server" } });
+      const failure = cause instanceof Web3FormsDeliveryError ? cause : new Web3FormsDeliveryError("server");
+      setError(failure.message);
+      console.warn("[Fraude Pix] Envio não confirmado", { category: failure.category, status: failure.status });
+      trackEvent({ name: "form_submit_error", properties: { category: failure.category } });
+      return;
     } finally {
       busy.current = false;
     }
+
+    setSubmitted(true);
+    trackEvent({ name: "form_submit_success" });
+    requestAnimationFrame(() => document.getElementById("analise")?.scrollIntoView({ block: "start" }));
+
+    const target = confirmationTab.current;
+    let receiptSaved = false;
+    try {
+      const receipt = JSON.stringify({ leadId: crypto.randomUUID(), expires: Date.now() + 3600000 });
+      sessionStorage.setItem(CONFIRMATION_KEY, receipt);
+      receiptSaved = true;
+      setCanOpenConfirmation(true);
+      if (target && !target.closed) {
+        target.sessionStorage.setItem(CONFIRMATION_KEY, receipt);
+        target.opener = null;
+        target.location.replace("/obrigado");
+        return;
+      }
+    } catch {
+      target?.close();
+    }
+
+    if (receiptSaved) window.location.assign("/obrigado");
   }
 
   if (submitted) return <div role="status" className="rounded-2xl bg-white p-6 text-[#000044]">
     <h2 className="text-2xl font-bold mb-3">Solicitação enviada com sucesso!</h2>
-    <p className="mb-4">Confira os próximos passos na página de obrigado. Se ela não abriu em outra aba, use o botão abaixo.</p>
-    <a href="/obrigado" className="inline-flex min-h-12 items-center rounded-lg bg-[#FABD04] px-5 py-3 font-bold">Abrir página de obrigado</a>
+    <p className="mb-4">A equipe poderá entrar em contato pelo WhatsApp informado.</p>
+    <a href={canOpenConfirmation ? "/obrigado" : getDirectWhatsAppUrl()} className="inline-flex min-h-12 items-center rounded-lg bg-[#FABD04] px-5 py-3 font-bold">
+      {canOpenConfirmation ? "Abrir página de obrigado" : "Falar com a equipe pelo WhatsApp"}
+    </a>
   </div>;
 
   const inputClass = "w-full min-h-12 rounded-lg border border-[#000044]/30 bg-white px-3 py-3 text-base text-[#000044] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#000044]";
@@ -88,13 +103,18 @@ export function LeadForm() {
     <p className="text-xs font-semibold uppercase tracking-wider mb-2" aria-live="polite">Etapa {step} de 2 · {step === 1 ? "Seu contato" : "Para avaliar seu caso"}</p>
     <h2 className="text-2xl font-bold mb-2">{step === 1 ? "Conte com uma avaliação do seu caso." : "Agora, conte um pouco sobre a empresa."}</h2>
     <p className="text-sm text-[#000044]/75 mb-5">{step === 1 ? "Comece com seu nome e WhatsApp. Na próxima etapa, informe os detalhes da ocorrência." : "Estas informações ajudam a equipe a orientar os próximos passos."}</p>
-    {error && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error} Seus dados continuam preenchidos.</p>}
+    {error && <div className="mb-4 space-y-2 rounded-lg bg-red-50 p-3 text-sm text-red-800">
+      <p role="alert">{error} Seus dados continuam preenchidos. Você pode tentar novamente ou falar com a equipe pelo WhatsApp.</p>
+      <a href={getDirectWhatsAppUrl()} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-semibold underline">
+        Falar com a equipe pelo WhatsApp
+      </a>
+    </div>}
     <form noValidate className="space-y-4" onFocus={() => { if (!started.current) { started.current = true; trackEvent({name: "form_start"}); } }} onSubmit={event => { if (step === 1) { event.preventDefault(); void next(); } else { if (busy.current || isSubmitting) { event.preventDefault(); return; }
         // Reserve the tab inside the user gesture, before asynchronous validation/network.
-        confirmationTab.current = window.open("about:blank", "_blank");
-        if (confirmationTab.current) {
-          confirmationTab.current.document.title = "Enviando solicitação…";
-          confirmationTab.current.document.body.textContent = "Enviando sua solicitação. Aguarde a confirmação…";
+        try {
+          confirmationTab.current = window.open("about:blank", "_blank");
+        } catch {
+          confirmationTab.current = null;
         }
         void handleSubmit(submit, () => confirmationTab.current?.close())(event); } }}>
       <div className="sr-only" aria-hidden="true"><label htmlFor="website_trap">Não preencha este campo</label><input {...register("website_trap")} id="website_trap" tabIndex={-1} autoComplete="off" /></div>
